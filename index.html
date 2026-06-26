@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="description" content="WebAR Image Tracking Experience — point your camera at the target card to reveal an immersive 3D video visualization." />
+    <meta name="theme-color" content="#000000" />
+    <title>WebAR — Card Tracker</title>
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+
+    <!-- Trusted Types Bypass for MindAR.js innerHTML usage -->
+    <script>
+      if (window.trustedTypes && window.trustedTypes.createPolicy) {
+        window.trustedTypes.createPolicy('default', {
+          createHTML: (string) => string
+        });
+      }
+    </script>
+
+    <!-- Prevent zoom & tap delay on mobile -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <style>
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+      html, body {
+        width: 100%; height: 100%;
+        overflow: hidden;
+        background: #000;
+        font-family: 'Share Tech Mono', 'Courier New', monospace;
+        color: #78dcff;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      /* ──────────────────────────────────────── COVER ── */
+      #cover {
+        position: fixed; inset: 0; z-index: 9999;
+        background: #000;
+        display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        gap: 24px;
+        transition: opacity 0.8s ease;
+      }
+      #cover.hidden { opacity: 0; pointer-events: none; }
+
+      .cover-logo {
+        font-size: 1.1rem;
+        letter-spacing: 0.35em;
+        text-transform: uppercase;
+        color: #78dcff;
+        text-shadow: 0 0 12px #78dcff88;
+      }
+      .cover-sub {
+        font-size: 0.65rem;
+        letter-spacing: 0.2em;
+        color: #78dcff55;
+      }
+      .cover-spinner {
+        width: 40px; height: 40px;
+        border: 2px solid #78dcff22;
+        border-top-color: #78dcff;
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      /* ──────────────────────────────────────── AR CONTAINER ── */
+      #ar-container {
+        position: fixed; inset: 0; z-index: 1;
+      }
+      /* MindAR injects canvas + video here with inline styles */
+
+      /* ──────────────────────────────────────── SCANNER UI ── */
+      #scanner-ui {
+        display: none !important;
+      }
+
+      /* Cyan ambient blob */
+      .scanner-blob {
+        position: absolute;
+        width: 320px; height: 320px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #78dcff12 0%, transparent 70%);
+        animation: blobPulse 3s ease-in-out infinite;
+      }
+      @keyframes blobPulse {
+        0%, 100% { transform: scale(1); opacity: 0.6; }
+        50%       { transform: scale(1.15); opacity: 1; }
+      }
+
+      /* Y2K corner frame */
+      .scanner-frame {
+        position: relative;
+        width: 260px; height: 160px;
+      }
+      .corner {
+        position: absolute;
+        width: 22px; height: 22px;
+        border-color: #78dcff;
+        border-style: solid;
+        opacity: 0.9;
+      }
+      .corner.tl { top: 0; left: 0;  border-width: 2px 0 0 2px; }
+      .corner.tr { top: 0; right: 0; border-width: 2px 2px 0 0; }
+      .corner.bl { bottom: 0; left: 0;  border-width: 0 0 2px 2px; }
+      .corner.br { bottom: 0; right: 0; border-width: 0 2px 2px 0; }
+
+      /* Scan line */
+      .scan-line {
+        position: absolute;
+        left: 0; right: 0;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, #78dcff, transparent);
+        box-shadow: 0 0 8px #78dcff;
+        animation: scanMove 2.4s ease-in-out infinite;
+        top: 0;
+      }
+      @keyframes scanMove {
+        0%   { top: 0%;   opacity: 0; }
+        10%  { opacity: 1; }
+        90%  { opacity: 1; }
+        100% { top: 100%; opacity: 0; }
+      }
+
+      /* Scanning label */
+      .scan-label {
+        position: absolute;
+        bottom: -28px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-size: 0.6rem;
+        letter-spacing: 0.3em;
+        text-transform: uppercase;
+        color: #78dcff;
+        animation: labelPulse 1.4s ease-in-out infinite;
+        white-space: nowrap;
+      }
+      @keyframes labelPulse {
+        0%, 100% { opacity: 0.4; }
+        50%       { opacity: 1; text-shadow: 0 0 10px #78dcff; }
+      }
+
+      /* Dot blink after label */
+      .scan-dots::after {
+        content: '';
+        animation: dots 1.4s steps(3, end) infinite;
+      }
+      @keyframes dots {
+        0%   { content: ''; }
+        33%  { content: '.'; }
+        66%  { content: '..'; }
+        100% { content: '...'; }
+      }
+
+      /* Bottom HUD strip */
+      .hud-strip {
+        position: fixed;
+        bottom: 0; left: 0; right: 0;
+        z-index: 101;
+        padding: 12px 20px;
+        display: flex; justify-content: space-between; align-items: flex-end;
+        pointer-events: none;
+        background: linear-gradient(to top, #00000088, transparent);
+      }
+      .hud-text {
+        font-size: 0.55rem;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #78dcff55;
+      }
+      .hud-status {
+        font-size: 0.55rem;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #78dcff77;
+        transition: color 0.3s;
+      }
+      .hud-status.active { color: #78dcff; text-shadow: 0 0 8px #78dcff; }
+      
+      /* Toggle Mode Button */
+      #toggle-mode-btn {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        z-index: 102;
+        background: rgba(0, 0, 0, 0.65);
+        border: 1px solid #78dcffaa;
+        color: #78dcff;
+        padding: 8px 18px;
+        font-family: 'Share Tech Mono', monospace;
+        font-size: 0.65rem;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        cursor: pointer;
+        pointer-events: auto;
+        border-radius: 4px;
+        transition: all 0.2s ease;
+        box-shadow: 0 0 10px rgba(120, 220, 255, 0.1);
+      }
+      #toggle-mode-btn:hover {
+        background: #78dcff22;
+        box-shadow: 0 0 15px rgba(120, 220, 255, 0.3);
+        border-color: #78dcff;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Loading cover -->
+    <div id="cover">
+      <div class="cover-spinner"></div>
+      <div class="cover-logo">WebAR</div>
+      <div class="cover-sub">Initializing camera&hellip;</div>
+    </div>
+
+    <!-- MindAR container -->
+    <div id="ar-container"></div>
+
+    <!-- Scanner overlay -->
+    <div id="scanner-ui">
+      <div class="scanner-blob"></div>
+      <div class="scanner-frame">
+        <div class="corner tl"></div>
+        <div class="corner tr"></div>
+        <div class="corner bl"></div>
+        <div class="corner br"></div>
+        <div class="scan-line"></div>
+        <span class="scan-label">Scanning<span class="scan-dots"></span></span>
+      </div>
+    </div>
+
+    <!-- HUD strip -->
+    <div class="hud-strip">
+      <span class="hud-text">AR&nbsp;·&nbsp;v1.0</span>
+      <span class="hud-status" id="hud-status">Ready</span>
+    </div>
+
+    <!-- Toggle Mode Button -->
+    <button id="toggle-mode-btn">MODE: VIDEO</button>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
